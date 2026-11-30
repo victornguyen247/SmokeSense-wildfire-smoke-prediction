@@ -6,6 +6,7 @@ Never logs an email address or a token, and no error message repeats either one.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from app.core.config import get_settings
@@ -24,6 +25,8 @@ CONFIRM_TTL = timedelta(hours=48)
 MAX_CONFIRMATION_SENDS = 3  # per email, per SEND_WINDOW (decision D1)
 SEND_WINDOW = timedelta(hours=24)
 
+Defer = Callable[..., None]  # runs a function after the response: BackgroundTasks.add_task
+
 
 
 def invalid_token() -> ApiError:
@@ -38,8 +41,12 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def subscribe(repo: AlertRepository, request: AlertSubscribeRequest) -> Body:
-    """The same 202 for every valid request, so it never reveals who has subscribed."""
+def subscribe(repo: AlertRepository, request: AlertSubscribeRequest, defer: Defer) -> Body:
+    """The same 202 for every valid request, so it never reveals who has subscribed.
+
+    The email goes out through `defer` (the route's BackgroundTasks.add_task), after the
+    response, so the response time doesn't show whether an email was owed either.
+    """
     point = request.location()
     check_point(point)
     secret = get_settings().alerts_token_secret
@@ -60,14 +67,14 @@ def subscribe(repo: AlertRepository, request: AlertSubscribeRequest) -> Body:
         )
     )
     if saved is not None:
-        _send_confirmation(repo, request.email, saved, token, now)
+        defer(_send_confirmation, repo, request.email, saved, token, now)
     return {"status": "pending_confirmation"}
 
 
 def _send_confirmation(repo: AlertRepository, to: str, saved: SavedPending, token: str, now: datetime) -> None:
     """Sent after the row is committed; a failure is recorded, not retried (alerts.md §2)."""
     settings = get_settings()
-    unsubscribe = unsubscribe_token(settings.alerts_token_secret, saved.subscription_id)
+    unsubscribe = unsubscribe_token(settings.alerts_token_secret, saved.unsubscribe_id)
     try:
         email.send(
             email.render_confirmation(

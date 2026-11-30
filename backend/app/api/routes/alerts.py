@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 
@@ -42,8 +42,8 @@ async def unsubscribe_token(
 
 
 @router.post("/subscriptions", status_code=202)
-def post_subscription(body: AlertSubscribeRequest, repo: AlertRepo) -> Body:
-    return alert_service.subscribe(repo, body)
+def post_subscription(body: AlertSubscribeRequest, repo: AlertRepo, background: BackgroundTasks) -> Body:
+    return alert_service.subscribe(repo, body, background.add_task)
 
 
 @router.post("/confirm")

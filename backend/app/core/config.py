@@ -135,12 +135,17 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def alerts_token_secret_outside_development(self) -> "Settings":
-        """Stop startup in staging/production without a real token secret (API-05)."""
-        if self.environment != "development" and len(self.alerts_token_secret.encode()) < MIN_TOKEN_SECRET_BYTES:
+        """Stop startup without a real token secret when alerts can really be sent (API-05).
+
+        That is staging/production, and also any non-mock run: a deployed container that
+        leaves ENVIRONMENT unset would otherwise sign tokens with an empty key.
+        """
+        needs_secret = self.environment != "development" or not self.mock_mode
+        if needs_secret and len(self.alerts_token_secret.encode()) < MIN_TOKEN_SECRET_BYTES:
             # Never include the value itself in the message.
             raise ValueError(
                 f"ALERTS_TOKEN_SECRET must be set to at least {MIN_TOKEN_SECRET_BYTES} bytes "
-                f"when ENVIRONMENT={self.environment}"
+                f"when ENVIRONMENT={self.environment} or MOCK_MODE=false"
             )
         return self
 

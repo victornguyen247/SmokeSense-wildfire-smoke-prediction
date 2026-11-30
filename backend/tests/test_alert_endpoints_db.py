@@ -5,12 +5,16 @@ Runs on the *_test database (TEST_DATABASE_URL, see conftest.py); skipped withou
 
 from __future__ import annotations
 
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from itertools import count
 
 import pytest
 from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 
 from app.core.errors import ApiError
 from app.core.ids import uuid7
@@ -189,16 +193,74 @@ def test_confirm_unknown_hash(repo):
     assert repo.confirm("nope", NOW) == "unknown"
 
 
-def test_confirming_replaces_the_previous_subscription(repo):
+def test_confirming_moves_the_active_subscription_to_the_new_location(repo):
     old = activate(repo)
     repo.record_confirmation(old.id, sent=True, error=None, now=NOW)
     new = signup(lat=39.7, lon=-121.7)
-    repo.save_pending(new)
-    assert repo.confirm(new.confirm_hash, NOW) == "confirmed"
+    saved = repo.save_pending(new)
+    repo.record_confirmation(saved.subscription_id, sent=True, error=None, now=NOW)
+    later = NOW + timedelta(hours=1)
+    assert repo.confirm(new.confirm_hash, later) == "confirmed"
     [row] = rows(repo)
-    assert (row.id, row.forecast_point_id, row.status) == (new.new_id, "cell-b", "active")
+    # Same row and unsubscribe hash as before; the new location and confirmation.
+    assert (row.id, row.unsubscribe_token_hash) == (old.id, old.unsubscribe_token_hash)
+    assert (row.forecast_point_id, row.zip, row.query_lat, row.query_lon) == ("cell-b", None, Decimal("39.70"), Decimal("-121.70"))
+    assert (row.status, row.confirmed_at) == ("active", later)
     with repo.sessions() as s:
-        assert s.scalars(select(AlertNotification)).all() == []  # cascaded with the old row
+        # The active row's history stays; the pending row's went with it.
+        assert [n.subscription_id for n in s.scalars(select(AlertNotification))] == [old.id]
+    assert repo.confirm(new.confirm_hash, later) == "already_confirmed"
+
+
+def test_a_replacing_signup_names_the_active_row_for_unsubscribe(repo):
+    old = activate(repo)
+    saved = repo.save_pending(signup(lat=39.7, lon=-121.7))
+    assert saved.unsubscribe_id == old.id != saved.subscription_id
+    first = repo.save_pending(signup(email="new@example.com"))
+    assert first.unsubscribe_id == first.subscription_id  # no active row: the pending row's own
+
+
+@pytest.mark.parametrize("confirm_first", [True, False])
+def test_an_old_unsubscribe_link_still_works_after_a_replace(repo, confirm_first):
+    old = activate(repo)
+    new = signup(lat=39.7, lon=-121.7)
+    repo.save_pending(new)
+    if confirm_first:
+        repo.confirm(new.confirm_hash, NOW)
+    repo.unsubscribe(old.unsubscribe_token_hash)
+    assert rows(repo) == []  # the active row and any pending sign-up are both gone
+
+
+def test_a_concurrent_first_signup_loses_the_race_quietly(repo):
+    # Another request inserts the email's pending row first; this one blocks on the unique
+    # index until that commits, then hits one_pending_per_email and changes nothing.
+    other = signup()
+    with repo.sessions() as s:
+        s.add(
+            AlertSubscription(
+                id=other.new_id, email=EMAIL, status="pending", forecast_point_id="cell-a", zip="95928",
+                confirm_token_hash=other.confirm_hash, confirm_expires_at=other.expires_at,
+                unsubscribe_token_hash=other.new_unsubscribe_hash, confirmation_sends_24h=1,
+                last_confirmation_sent_at=NOW,
+            )
+        )
+        s.flush()
+        with ThreadPoolExecutor(1) as pool:
+            racing = pool.submit(repo.save_pending, signup())
+            time.sleep(0.5)  # let it reach the insert and wait on the index
+            s.commit()
+            assert racing.result(timeout=10) is None
+    [row] = rows(repo)
+    assert row.id == other.new_id
+
+
+def test_save_pending_raises_on_constraint_failures_other_than_the_pending_race(repo):
+    first = signup()
+    repo.save_pending(first)
+    clash = replace(signup(email="other@example.com"), new_unsubscribe_hash=first.new_unsubscribe_hash)
+    with pytest.raises(IntegrityError):
+        repo.save_pending(clash)  # a duplicate unsubscribe hash is a bug, not a race
+    assert rows(repo, "other@example.com") == []
 
 
 # --- unsubscribe and clean-up ---

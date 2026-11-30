@@ -64,7 +64,7 @@ Body (`AlertTokenRequest`): `{"token"}`.
 
 | Response | When |
 |---|---|
-| `200 {"status": "confirmed"}` | The token matches a pending row that has not expired. The row becomes `active`, `confirmed_at = now`. If the email had another active row, that row is deleted in the same transaction (its notifications cascade). |
+| `200 {"status": "confirmed"}` | The token matches a pending row that has not expired. The row becomes `active`, `confirmed_at = now`. If the email already had an active row, that row takes the new location, confirm hash and `confirmed_at` instead and keeps its id, so unsubscribe links already sent keep working (review on #127); the pending row is deleted in the same transaction (its notifications cascade). |
 | `200 {"status": "already_confirmed"}` | The token matches a row that is already `active`. |
 | 404 `invalid_token` | Malformed token, or no row has this `confirm_token_hash` (never issued, replaced by a newer subscribe, unsubscribed, or deleted after 48 h). |
 | 410 `token_expired` | The row is still pending and `confirm_expires_at` has passed, but the alert job has not deleted it yet (at most about an hour; after that, 404). |
@@ -75,7 +75,7 @@ Body (`AlertTokenRequest`): `{"token"}`. Also accepts the RFC 8058 one-click POS
 
 | Response | When |
 |---|---|
-| `200 {"status": "unsubscribed"}` | A well-formed token. If a row has this `unsubscribe_token_hash`, it is deleted (hard delete, notifications cascade). If none does, it was already deleted, so the same 200 is returned (idempotent). |
+| `200 {"status": "unsubscribed"}` | A well-formed token. If a row has this `unsubscribe_token_hash`, every row of that email is deleted, the active one and any pending sign-up (hard delete, notifications cascade). If none does, it was already deleted, so the same 200 is returned (idempotent). |
 | 404 `invalid_token` | Malformed token (not 43 base64url characters). After a hard delete a used token can't be told apart from an unknown one, so 404 is only for malformed tokens. |
 
 Unsubscribe tokens don't expire. Unsubscribing a pending row is allowed too.
@@ -131,9 +131,9 @@ Full column tables are in `docs/schema.md` → `alert_subscriptions` and `alert_
   - The email is stored trimmed and lower-cased. The location is `forecast_point_id` (a grid cell) plus either `zip` or `query_lat`/`query_lon` rounded to 2 decimals (~1 km). The exact point is never stored.
   - `status` is `pending | active | unsubscribed`. Unsubscribe deletes the row, so `unsubscribed` is never stored by v1; the value stays in the CHECK for audit or a later soft delete.
   - Raw tokens are never stored; the table holds their SHA-256 hashes (hex). Raw tokens travel only in email links (in the fragment of frontend links, in the query of the one-click URL) and in POST bodies, and are never logged (section 2 → "Tokens stay out of logs").
-    - **Confirm token:** 32 random bytes (`secrets.token_bytes(32)`), base64url. It is only needed in the confirmation email, which is sent in the same request.
+    - **Confirm token:** 32 random bytes (`secrets.token_bytes(32)`), base64url. It is only needed in the confirmation email, which is sent right after the 202 response (a background task, so the response time doesn't reveal whether an email was owed).
     - **Unsubscribe token:** 32 bytes, `HMAC-SHA256(ALERTS_TOKEN_SECRET, "unsubscribe:" + id)`, base64url. The alert job builds unsubscribe links hours or days after subscribe, so the token has to be re-derivable without storing it. Changing `ALERTS_TOKEN_SECRET` invalidates every unsubscribe link already sent, so don't change it before teardown.
-  - At most **one pending and one active row per email**: two partial unique indexes, `(email) WHERE status = 'pending'` and `(email) WHERE status = 'active'`. Confirming deletes the old active row in the same transaction (section 2), so after confirm there is again one row. A single index on `status IN ('pending','active')` would block "replace the location after re-confirmation", because the new pending row would collide with the active one.
+  - At most **one pending and one active row per email**: two partial unique indexes, `(email) WHERE status = 'pending'` and `(email) WHERE status = 'active'`. Confirming moves the new location onto the old active row and deletes the pending row in the same transaction (section 2), so after confirm there is again one row. The confirmation email of a replacing sign-up links to the active row's unsubscribe token, so that link also survives the confirm. A single index on `status IN ('pending','active')` would block "replace the location after re-confirmation", because the new pending row would collide with the active one.
 - `alert_notifications`: one row per email attempt.
   - `UNIQUE (subscription_id, alert_id)` is the "at most one email per subscription per episode" guarantee. Postgres treats NULLs as distinct, so confirmation rows (`alert_id IS NULL`) don't collide.
 - **Deletion:**

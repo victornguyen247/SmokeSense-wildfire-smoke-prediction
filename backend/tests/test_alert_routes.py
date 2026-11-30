@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from app.api.deps import get_alert_repository
 from app.core.tokens import token_hash
 from app.main import app
-from test_alert_service import FakeRepo
+from conftest import FakeAlertRepo
 
 client = TestClient(app, raise_server_exceptions=False)
 TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
@@ -20,7 +20,7 @@ UNSUBSCRIBE = "/api/v1/alerts/unsubscribe"
 
 @pytest.fixture
 def repo():
-    fake = FakeRepo()
+    fake = FakeAlertRepo()
     app.dependency_overrides[get_alert_repository] = lambda: fake
     yield fake
     app.dependency_overrides.pop(get_alert_repository, None)
