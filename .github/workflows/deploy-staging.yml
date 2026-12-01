@@ -107,6 +107,9 @@ jobs:
         run: |
           scp infra/staging/docker-compose.yml infra/staging/Caddyfile infra/staging/deploy.sh \
             "deploy@$HOST:/opt/smokesense/"
+          # Mounted into the backend at /docs/api (docker-compose.yml): MOCK_MODE fixtures + spec.
+          ssh "deploy@$HOST" "rm -rf /opt/smokesense/docs/api && mkdir -p /opt/smokesense/docs"
+          scp -r docs/api "deploy@$HOST:/opt/smokesense/docs/"
 
       - name: Deploy
         env:
@@ -123,6 +126,9 @@ jobs:
           curl --fail --silent --show-error --retry 12 --retry-delay 5 --retry-all-errors \
             "https://$HOST/api/v1/health"
           echo
+          # /health skips the data layer; /meta is what the UI needs before it renders anything.
+          curl --fail --silent --show-error --retry 3 --retry-delay 5 --retry-all-errors \
+            --output /dev/null "https://$HOST/api/v1/meta"
           curl --fail --silent --show-error --retry 3 --retry-delay 5 --retry-all-errors \
             --output /dev/null "https://$HOST/"
 
