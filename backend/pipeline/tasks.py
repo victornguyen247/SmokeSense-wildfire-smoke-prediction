@@ -15,6 +15,7 @@ from celery import chain
 from ingestion.db import SessionLocal
 from ingestion.tasks import celery_app
 from pipeline import runner, settings
+from pipeline.alerts import run_alerts
 from pipeline.stages import STAGE_ORDER
 
 
@@ -39,6 +40,22 @@ STAGE_TASKS = {stage: _stage_task(stage) for stage in STAGE_ORDER}
 @celery_app.task(name="pipeline.finish")
 def finish(run_id: str) -> None:
     runner.finish_run(SessionLocal, run_id)
+    # Only reached once the run is marked successful. Alerts are not a stage: a failure
+    # there belongs to its own task and never changes the run's status.
+    if settings.alerts_enabled():
+        alerts.si(run_id).apply_async()
+
+
+@celery_app.task(
+    bind=True,
+    name="pipeline.alerts",
+    autoretry_for=(Exception,),
+    retry_backoff=settings.retry_backoff_seconds(),
+    retry_backoff_max=180,
+    max_retries=settings.max_retries(),
+)
+def alerts(self, run_id: str) -> dict:
+    return run_alerts(SessionLocal, run_id)
 
 
 @celery_app.task(name="pipeline.fail")
