@@ -12,6 +12,12 @@ info:
 
     Every example response lives in `docs/api/fixtures/` and is validated against this
     spec in CI (`docs/api/validate.py`).
+
+    Email alerts (PM-06): the request and response bodies are defined here under
+    `components/schemas` (`Alert*`), and the endpoints and rules are in
+    [docs/alerts.md](../alerts.md). The three `POST /api/v1/alerts/*` paths (API-05, #111)
+    are the only non-GET operations. `cell.active_alert` on `/forecast/point` is the in-app
+    warning.
   license:
     name: MIT
     identifier: MIT
@@ -20,7 +26,7 @@ servers:
   - url: http://localhost:8000
     description: Local development
 
-# Public, read-only API: no authentication in v1.
+# Public API: no authentication in v1 (alert endpoints are authorized by their email tokens).
 security: []
 
 tags:
@@ -32,6 +38,8 @@ tags:
     description: Latest sensor readings (AirNow, PurpleAir)
   - name: meta
     description: Model, freshness, AQI legend and health
+  - name: alerts
+    description: Email alert subscriptions (docs/alerts.md)
 
 paths:
   /api/v1/grid/cells:
@@ -176,11 +184,12 @@ paths:
     get:
       tags: [fires]
       operationId: getActiveFires
-      summary: VIIRS SNPP fire detections from the last 72 hours
+      summary: Live VIIRS fire detections from the last 72 hours
       description: |
-        Raw FIRMS VIIRS SNPP detections (one feature per pixel) with `detected_at` in
-        `[window_start, window_end)`. Same satellite and 72 h window as the model's fire
-        features; v1 ingests no other satellite (PM-03, DATA-06).
+        Raw FIRMS detections from the live VIIRS satellite (one feature per pixel) with
+        `detected_at` in `[window_start, window_end)`. Same satellite and 72 h window as
+        the model's live fire features: VIIRS NOAA-20 since FIRMS retired SNPP on
+        2026-11-02.
         All confidence levels are returned; **`confidence = "low"` detections must be
         shown as low confidence**.
       parameters:
@@ -224,6 +233,137 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/OutOfScope"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/observations/wind/latest:
+    get:
+      tags: [observations]
+      operationId: getLatestWind
+      summary: Latest surface wind per NWS station (at most 3 hours old)
+      description: |
+        One feature per NWS station (`weather_observations`): its most recent wind
+        reading, if `valid_at` is at most 3 h before `generated_at`. NWS stations report
+        once an hour at about :53 and can arrive late, hence 3 h rather than the 2 h used
+        for PM2.5. Added for WEB-03's wind layer; measured wind only, not a forecast.
+      parameters:
+        - $ref: "#/components/parameters/BboxOptional"
+      responses:
+        "200":
+          description: Latest wind readings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WindObservationCollection"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/OutOfScope"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/alerts/subscriptions:
+    post:
+      tags: [alerts]
+      operationId: postAlertSubscription
+      summary: Ask for smoke alert emails for one location (double opt-in)
+      description: |
+        Resolves the location to its grid cell like `GET /forecast/point`, saves a pending
+        subscription and emails a confirmation link (docs/alerts.md section 2). Every valid
+        request gets the same 202, whether the email is new, pending, already active or
+        rate-limited (3 confirmation emails per email per 24 h), so the response never
+        reveals who has subscribed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AlertSubscribeRequest"
+      responses:
+        "202":
+          description: Accepted. A confirmation email is sent unless the request changes nothing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertSubscribeAccepted"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/OutOfScope"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/alerts/confirm:
+    post:
+      tags: [alerts]
+      operationId: postAlertConfirm
+      summary: Confirm a subscription with the token from the confirmation email
+      description: |
+        Activates the pending subscription the token belongs to. If the email already had an
+        active subscription, it is replaced. Repeating the request returns `already_confirmed`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AlertTokenRequest"
+      responses:
+        "200":
+          description: Confirmed, or already confirmed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertConfirmResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/InvalidToken"
+        "410":
+          $ref: "#/components/responses/TokenExpired"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/alerts/unsubscribe:
+    post:
+      tags: [alerts]
+      operationId: postAlertUnsubscribe
+      summary: Unsubscribe and delete the subscription (JSON body, or RFC 8058 one-click)
+      description: |
+        Deletes the subscription the token belongs to. Idempotent: a well-formed token whose
+        subscription is already gone gets the same 200.
+
+        The unsubscribe page sends `{"token"}` as JSON. Mail providers send the RFC 8058
+        one-click POST instead: the token in the `token` query parameter and the form body
+        `List-Unsubscribe=One-Click`. The query string of this path is never logged.
+      parameters:
+        - name: token
+          in: query
+          required: false
+          description: The unsubscribe token, for the one-click POST only. When given, the body is ignored.
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      requestBody:
+        required: false
+        description: Required unless the `token` query parameter is given.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AlertTokenRequest"
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                List-Unsubscribe: { const: One-Click }
+      responses:
+        "200":
+          description: Unsubscribed; the subscription is deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertUnsubscribeResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/InvalidToken"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -292,6 +432,20 @@ components:
             $ref: "#/components/schemas/Error"
     ForecastUnavailable:
       description: "No current forecast cycle exists. `code` is `forecast_unavailable`."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InvalidToken:
+      description: |
+        `code` is `invalid_token`: the token is malformed, or (confirm only) no subscription
+        has it, because it was never issued, was replaced by a newer sign-up, or was deleted.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    TokenExpired:
+      description: "`code` is `token_expired`: the confirmation link is older than 48 h."
       content:
         application/json:
           schema:
@@ -585,6 +739,14 @@ components:
                       - properties:
                           method: { const: interpolated }
                           source: { const: idw }
+                active_alert:
+                  description: |
+                    Optional (added in PM-06). The cell's open alert episode (`alerts` row with
+                    `status = 'open'`), for the in-app warning on the location card; null or
+                    absent when there is none. Treat absent as null. See docs/alerts.md.
+                  oneOf:
+                    - type: "null"
+                    - $ref: "#/components/schemas/ActiveAlert"
             nearest_monitor:
               description: |
                 Physically nearest forecast-point monitor to the query location, of any source;
@@ -609,6 +771,97 @@ components:
                       description: One per horizon, ordered 1, 3, 6, 12, 24.
                       items: { $ref: "#/components/schemas/MonitorForecastValue" }
       unevaluatedProperties: false
+
+    # ---------- alerts (PM-06, docs/alerts.md) ----------
+    ActiveAlert:
+      type: object
+      description: |
+        An open alert episode for a grid cell (`alerts` table). It opens when any horizon's
+        `pm25_predicted` reaches that horizon's cut-off in the cycle model's
+        `model_versions.thresholds` (decision #45). Those cut-offs are model thresholds, not
+        AQI breakpoints, so a 24 h value can open an episode while its `aqi_category` is
+        still `moderate`.
+      required: [severity, first_triggered_at, peak_pm25_predicted, peak_target_time, horizon_hours]
+      additionalProperties: false
+      properties:
+        severity:
+          type: string
+          enum: [unhealthy_sensitive]
+          description: v1 only raises `unhealthy_sensitive`. More values may be added (additive).
+        first_triggered_at:
+          $ref: "#/components/schemas/UtcTimestamp"
+          description: "`issued_at` of the cycle that opened the episode."
+        peak_pm25_predicted:
+          $ref: "#/components/schemas/Pm25"
+          description: Highest predicted PM2.5 in any cycle of the episode so far.
+        peak_target_time:
+          $ref: "#/components/schemas/UtcTimestamp"
+          description: When that peak is predicted to occur.
+        horizon_hours:
+          $ref: "#/components/schemas/HorizonHours"
+          description: Horizon of the peak forecast.
+    AlertEmail:
+      type: string
+      format: email
+      minLength: 3
+      maxLength: 254
+      description: Trimmed and lower-cased by the server before use.
+    AlertSubscribeRequest:
+      description: |
+        Body of `POST /api/v1/alerts/subscriptions`: an email plus exactly one location form,
+        `zip` or `lat` + `lon`. Anything else is 400 `invalid_query`.
+      oneOf:
+        - type: object
+          required: [email, zip]
+          additionalProperties: false
+          properties:
+            email: { $ref: "#/components/schemas/AlertEmail" }
+            zip: { type: string, pattern: "^[0-9]{5}$" }
+        - type: object
+          required: [email, lat, lon]
+          additionalProperties: false
+          properties:
+            email: { $ref: "#/components/schemas/AlertEmail" }
+            lat: { type: number, minimum: -90, maximum: 90 }
+            lon: { type: number, minimum: -180, maximum: 180 }
+    AlertSubscribeAccepted:
+      type: object
+      description: |
+        `202` from `POST /api/v1/alerts/subscriptions` for every valid request, whether or not
+        the email is known and whether or not a confirmation email was sent (rate limit), so
+        the response never reveals who has subscribed.
+      required: [status]
+      additionalProperties: false
+      properties:
+        status: { const: pending_confirmation }
+    AlertTokenRequest:
+      type: object
+      description: Body of `POST /api/v1/alerts/confirm` and `POST /api/v1/alerts/unsubscribe`.
+      required: [token]
+      additionalProperties: false
+      properties:
+        token:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: |
+            The token from the email link (32 bytes, base64url without padding: 43 characters).
+            A string that is not a well-formed token gets 404 `invalid_token`, not 400, so the
+            token pages show one "invalid link" message.
+    AlertConfirmResult:
+      type: object
+      description: "`200` from `POST /api/v1/alerts/confirm`."
+      required: [status]
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [confirmed, already_confirmed] }
+    AlertUnsubscribeResult:
+      type: object
+      description: "`200` from `POST /api/v1/alerts/unsubscribe`. Repeating it returns the same body."
+      required: [status]
+      additionalProperties: false
+      properties:
+        status: { const: unsubscribed }
 
     # ---------- fires ----------
     FireDetectionCollection:
@@ -644,8 +897,10 @@ components:
               $ref: "#/components/schemas/UtcTimestamp"
               description: Satellite overpass time.
             satellite:
-              enum: [VIIRS_SNPP]
-              description: v1 only ingests VIIRS SNPP. Another satellite would be a new enum value (additive).
+              enum: [VIIRS_SNPP, VIIRS_NOAA20]
+              description: |
+                The live satellite, VIIRS_NOAA20 since SNPP's retirement on 2026-11-02.
+                VIIRS_SNPP is kept for compatibility (v1 is additive-only) and is no longer returned.
             product: { enum: [URT, RT, NRT, SP] }
             confidence:
               enum: [low, nominal, high]
@@ -703,6 +958,48 @@ components:
             correction:
               enum: [regulatory, purpleair_barkjohn]
               description: "`regulatory` for AirNow; PurpleAir values are Barkjohn-corrected."
+
+    WindObservationCollection:
+      type: object
+      required: [type, generated_at, max_age_hours, features]
+      additionalProperties: false
+      properties:
+        type: { const: FeatureCollection }
+        generated_at: { $ref: "#/components/schemas/UtcTimestamp" }
+        max_age_hours: { const: 3 }
+        features:
+          type: array
+          items: { $ref: "#/components/schemas/WindObservationFeature" }
+    WindObservationFeature:
+      type: object
+      required: [type, geometry, properties]
+      additionalProperties: false
+      properties:
+        type: { const: Feature }
+        geometry: { $ref: "#/components/schemas/PointGeometry" }
+        properties:
+          type: object
+          required: [station_id, valid_at, wind_speed_ms, wind_dir_deg]
+          additionalProperties: false
+          properties:
+            station_id:
+              type: string
+              pattern: "^[A-Z0-9]{3,5}$"
+              description: NWS station identifier, e.g. `KCIC`.
+            valid_at:
+              $ref: "#/components/schemas/UtcTimestamp"
+              description: Observation time.
+            wind_speed_ms:
+              type: number
+              minimum: 0
+              description: Wind speed, m/s, rounded to 0.1.
+            wind_dir_deg:
+              type: [number, "null"]
+              minimum: 0
+              maximum: 360
+              description: |
+                Direction the wind blows FROM, degrees clockwise from north (meteorological
+                convention, as stored). Null when calm or variable.
 
     # ---------- meta ----------
     Meta:
@@ -800,7 +1097,9 @@ components:
         stale_after_minutes:
           type: integer
           description: "PROVISIONAL: per-source thresholds not decided yet."
-        stale: { type: boolean }
+        stale:
+          type: boolean
+          description: "True when the source has no successful run yet or its last one finished more than `stale_after_minutes` ago. FIRMS is also stale when it has no detection in the last 72 h, the `/fires/active` window, so a stopped satellite feed shows even while its job succeeds."
 
     Health:
       type: object
@@ -861,4 +1160,6 @@ components:
             - forecast_unavailable
             - not_found
             - internal_error
+            - invalid_token
+            - token_expired
         message: { type: string }

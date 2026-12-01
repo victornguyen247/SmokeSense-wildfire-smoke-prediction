@@ -119,10 +119,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * VIIRS SNPP fire detections from the last 72 hours
-         * @description Raw FIRMS VIIRS SNPP detections (one feature per pixel) with `detected_at` in
-         *     `[window_start, window_end)`. Same satellite and 72 h window as the model's fire
-         *     features; v1 ingests no other satellite (PM-03, DATA-06).
+         * Live VIIRS fire detections from the last 72 hours
+         * @description Raw FIRMS detections from the live VIIRS satellite (one feature per pixel) with
+         *     `detected_at` in `[window_start, window_end)`. Same satellite and 72 h window as
+         *     the model's live fire features: VIIRS NOAA-20 since FIRMS retired SNPP on
+         *     2026-11-02.
          *     All confidence levels are returned; **`confidence = "low"` detections must be
          *     shown as low confidence**.
          */
@@ -154,6 +155,99 @@ export interface paths {
         get: operations["getLatestPm25"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/observations/wind/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Latest surface wind per NWS station (at most 3 hours old)
+         * @description One feature per NWS station (`weather_observations`): its most recent wind
+         *     reading, if `valid_at` is at most 3 h before `generated_at`. NWS stations report
+         *     once an hour at about :53 and can arrive late, hence 3 h rather than the 2 h used
+         *     for PM2.5. Added for WEB-03's wind layer; measured wind only, not a forecast.
+         */
+        get: operations["getLatestWind"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for smoke alert emails for one location (double opt-in)
+         * @description Resolves the location to its grid cell like `GET /forecast/point`, saves a pending
+         *     subscription and emails a confirmation link (docs/alerts.md section 2). Every valid
+         *     request gets the same 202, whether the email is new, pending, already active or
+         *     rate-limited (3 confirmation emails per email per 24 h), so the response never
+         *     reveals who has subscribed.
+         */
+        post: operations["postAlertSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm a subscription with the token from the confirmation email
+         * @description Activates the pending subscription the token belongs to. If the email already had an
+         *     active subscription, it is replaced. Repeating the request returns `already_confirmed`.
+         */
+        post: operations["postAlertConfirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/unsubscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unsubscribe and delete the subscription (JSON body, or RFC 8058 one-click)
+         * @description Deletes the subscription the token belongs to. Idempotent: a well-formed token whose
+         *     subscription is already gone gets the same 200.
+         *
+         *     The unsubscribe page sends `{"token"}` as JSON. Mail providers send the RFC 8058
+         *     one-click POST instead: the token in the `token` query parameter and the form body
+         *     `List-Unsubscribe=One-Click`. The query string of this path is never logged.
+         */
+        post: operations["postAlertUnsubscribe"];
         delete?: never;
         options?: never;
         head?: never;
@@ -399,6 +493,12 @@ export interface components {
                     /** @constant */
                     source?: "idw";
                 })[];
+                /**
+                 * @description Optional (added in PM-06). The cell's open alert episode (`alerts` row with
+                 *     `status = 'open'`), for the in-app warning on the location card; null or
+                 *     absent when there is none. Treat absent as null. See docs/alerts.md.
+                 */
+                active_alert?: null | components["schemas"]["ActiveAlert"];
             };
             /**
              * @description Physically nearest forecast-point monitor to the query location, of any source;
@@ -416,6 +516,73 @@ export interface components {
                 /** @description One per horizon, ordered 1, 3, 6, 12, 24. */
                 forecasts: components["schemas"]["MonitorForecastValue"][];
             };
+        };
+        /**
+         * @description An open alert episode for a grid cell (`alerts` table). It opens when any horizon's
+         *     `pm25_predicted` reaches that horizon's cut-off in the cycle model's
+         *     `model_versions.thresholds` (decision #45). Those cut-offs are model thresholds, not
+         *     AQI breakpoints, so a 24 h value can open an episode while its `aqi_category` is
+         *     still `moderate`.
+         */
+        ActiveAlert: {
+            /**
+             * @description v1 only raises `unhealthy_sensitive`. More values may be added (additive).
+             * @enum {string}
+             */
+            severity: "unhealthy_sensitive";
+            /** @description `issued_at` of the cycle that opened the episode. */
+            first_triggered_at: components["schemas"]["UtcTimestamp"];
+            /** @description Highest predicted PM2.5 in any cycle of the episode so far. */
+            peak_pm25_predicted: components["schemas"]["Pm25"];
+            /** @description When that peak is predicted to occur. */
+            peak_target_time: components["schemas"]["UtcTimestamp"];
+            /** @description Horizon of the peak forecast. */
+            horizon_hours: components["schemas"]["HorizonHours"];
+        };
+        /**
+         * Format: email
+         * @description Trimmed and lower-cased by the server before use.
+         */
+        AlertEmail: string;
+        /**
+         * @description Body of `POST /api/v1/alerts/subscriptions`: an email plus exactly one location form,
+         *     `zip` or `lat` + `lon`. Anything else is 400 `invalid_query`.
+         */
+        AlertSubscribeRequest: {
+            email: components["schemas"]["AlertEmail"];
+            zip: string;
+        } | {
+            email: components["schemas"]["AlertEmail"];
+            lat: number;
+            lon: number;
+        };
+        /**
+         * @description `202` from `POST /api/v1/alerts/subscriptions` for every valid request, whether or not
+         *     the email is known and whether or not a confirmation email was sent (rate limit), so
+         *     the response never reveals who has subscribed.
+         */
+        AlertSubscribeAccepted: {
+            /** @constant */
+            status: "pending_confirmation";
+        };
+        /** @description Body of `POST /api/v1/alerts/confirm` and `POST /api/v1/alerts/unsubscribe`. */
+        AlertTokenRequest: {
+            /**
+             * @description The token from the email link (32 bytes, base64url without padding: 43 characters).
+             *     A string that is not a well-formed token gets 404 `invalid_token`, not 400, so the
+             *     token pages show one "invalid link" message.
+             */
+            token: string;
+        };
+        /** @description `200` from `POST /api/v1/alerts/confirm`. */
+        AlertConfirmResult: {
+            /** @enum {string} */
+            status: "confirmed" | "already_confirmed";
+        };
+        /** @description `200` from `POST /api/v1/alerts/unsubscribe`. Repeating it returns the same body. */
+        AlertUnsubscribeResult: {
+            /** @constant */
+            status: "unsubscribed";
         };
         FireDetectionCollection: {
             /** @constant */
@@ -439,10 +606,11 @@ export interface components {
                 /** @description Satellite overpass time. */
                 detected_at: components["schemas"]["UtcTimestamp"];
                 /**
-                 * @description v1 only ingests VIIRS SNPP. Another satellite would be a new enum value (additive).
+                 * @description The live satellite, VIIRS_NOAA20 since SNPP's retirement on 2026-11-02.
+                 *     VIIRS_SNPP is kept for compatibility (v1 is additive-only) and is no longer returned.
                  * @enum {unknown}
                  */
-                satellite: "VIIRS_SNPP";
+                satellite: "VIIRS_SNPP" | "VIIRS_NOAA20";
                 /** @enum {unknown} */
                 product: "URT" | "RT" | "NRT" | "SP";
                 /**
@@ -499,6 +667,32 @@ export interface components {
                 correction: "regulatory" | "purpleair_barkjohn";
             };
         };
+        WindObservationCollection: {
+            /** @constant */
+            type: "FeatureCollection";
+            generated_at: components["schemas"]["UtcTimestamp"];
+            /** @constant */
+            max_age_hours: 3;
+            features: components["schemas"]["WindObservationFeature"][];
+        };
+        WindObservationFeature: {
+            /** @constant */
+            type: "Feature";
+            geometry: components["schemas"]["PointGeometry"];
+            properties: {
+                /** @description NWS station identifier, e.g. `KCIC`. */
+                station_id: string;
+                /** @description Observation time. */
+                valid_at: components["schemas"]["UtcTimestamp"];
+                /** @description Wind speed, m/s, rounded to 0.1. */
+                wind_speed_ms: number;
+                /**
+                 * @description Direction the wind blows FROM, degrees clockwise from north (meteorological
+                 *     convention, as stored). Null when calm or variable.
+                 */
+                wind_dir_deg: number | null;
+            };
+        };
         Meta: {
             generated_at: components["schemas"]["UtcTimestamp"];
             /** @constant */
@@ -553,6 +747,7 @@ export interface components {
             age_minutes: number | null;
             /** @description PROVISIONAL: per-source thresholds not decided yet. */
             stale_after_minutes: number;
+            /** @description True when the source has no successful run yet or its last one finished more than `stale_after_minutes` ago. FIRMS is also stale when it has no detection in the last 72 h, the `/fires/active` window, so a stopped satellite feed shows even while its job succeeds. */
             stale: boolean;
         };
         Health: {
@@ -581,7 +776,7 @@ export interface components {
         /** @description The only error shape. `code` is stable and machine-readable; `message` is for people. */
         Error: {
             /** @enum {unknown} */
-            code: "invalid_query" | "invalid_bbox" | "out_of_scope" | "zip_not_found" | "forecast_unavailable" | "not_found" | "internal_error";
+            code: "invalid_query" | "invalid_bbox" | "out_of_scope" | "zip_not_found" | "forecast_unavailable" | "not_found" | "internal_error" | "invalid_token" | "token_expired";
             message: string;
         };
     };
@@ -609,6 +804,27 @@ export interface components {
         };
         /** @description No current forecast cycle exists. `code` is `forecast_unavailable`. */
         ForecastUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description `code` is `invalid_token`: the token is malformed, or (confirm only) no subscription
+         *     has it, because it was never issued, was replaced by a newer sign-up, or was deleted.
+         */
+        InvalidToken: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description `code` is `token_expired`: the confirmation link is older than 48 h. */
+        TokenExpired: {
             headers: {
                 [name: string]: unknown;
             };
@@ -823,6 +1039,125 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             404: components["responses"]["OutOfScope"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getLatestWind: {
+        parameters: {
+            query?: {
+                /**
+                 * @description `minLon,minLat,maxLon,maxLat` (WGS84, GeoJSON order). Clipped to California; defaults to all of it.
+                 * @example -122.95,39.40,-121.50,40.10
+                 */
+                bbox?: components["parameters"]["BboxOptional"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Latest wind readings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WindObservationCollection"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["OutOfScope"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    postAlertSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertSubscribeRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted. A confirmation email is sent unless the request changes nothing. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertSubscribeAccepted"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["OutOfScope"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    postAlertConfirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Confirmed, or already confirmed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertConfirmResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["InvalidToken"];
+            410: components["responses"]["TokenExpired"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    postAlertUnsubscribe: {
+        parameters: {
+            query?: {
+                /** @description The unsubscribe token, for the one-click POST only. When given, the body is ignored. */
+                token?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Required unless the `token` query parameter is given. */
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AlertTokenRequest"];
+                "application/x-www-form-urlencoded": {
+                    /** @constant */
+                    "List-Unsubscribe"?: "One-Click";
+                };
+            };
+        };
+        responses: {
+            /** @description Unsubscribed; the subscription is deleted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertUnsubscribeResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["InvalidToken"];
             500: components["responses"]["InternalError"];
         };
     };
