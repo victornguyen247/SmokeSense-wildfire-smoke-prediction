@@ -149,9 +149,10 @@ def _pending_pairs(session: Session) -> list[tuple[AlertSubscription, Alert]]:
     return [(s, a) for s, a in rows]
 
 
-def _retry_rows(session: Session) -> list[tuple[AlertNotification, AlertSubscription, Alert]]:
+def _retry_rows(session: Session) -> list[tuple[AlertNotification, AlertSubscription, Alert, int]]:
+    """Failed rows to retry, each with the `attempts` value read now (the compare-and-set basis)."""
     rows = session.execute(
-        select(AlertNotification, AlertSubscription, Alert)
+        select(AlertNotification, AlertSubscription, Alert, AlertNotification.attempts)
         .join(AlertSubscription, AlertSubscription.id == AlertNotification.subscription_id)
         .join(Alert, Alert.id == AlertNotification.alert_id)
         .where(
@@ -164,10 +165,11 @@ def _retry_rows(session: Session) -> list[tuple[AlertNotification, AlertSubscrip
         )
         .order_by(AlertNotification.created_at)
     ).all()
-    return [(n, s, a) for n, s, a in rows]
+    return [(n, s, a, k) for n, s, a, k in rows]
 
 
 def dispatch(session: Session, issued_at: datetime, now: datetime, counts: Counter) -> None:
+    first_tries: set[str] = set()  # rows sent in this run: retried by later runs, not this one
     for sub, alert in _pending_pairs(session):
         if _capped(session, sub.id, now):
             counts["skipped"] += 1
@@ -191,10 +193,13 @@ def dispatch(session: Session, issued_at: datetime, now: datetime, counts: Count
         if inserted is None:
             counts["skipped"] += 1
             continue
+        first_tries.add(notification_id)
         ok = _finish_send(session, sub, alert, issued_at, notification_id, now)
         counts["sent" if ok else "failed"] += 1
 
-    for note, sub, alert in _retry_rows(session):
+    for note, sub, alert, seen_attempts in _retry_rows(session):
+        if note.id in first_tries:
+            continue
         if _capped(session, sub.id, now):
             counts["skipped"] += 1
             continue
@@ -204,9 +209,9 @@ def dispatch(session: Session, issued_at: datetime, now: datetime, counts: Count
                 AlertNotification.id == note.id,
                 AlertNotification.status == "failed",
                 AlertNotification.error.is_not(None),
-                AlertNotification.attempts == note.attempts,
+                AlertNotification.attempts == seen_attempts,
             )
-            .values(attempts=note.attempts + 1, error=None)
+            .values(attempts=seen_attempts + 1, error=None)
         ).rowcount
         session.commit()
         if not claimed:
@@ -220,7 +225,8 @@ def _preview(session: Session, counts: Counter, now: datetime) -> None:
     """Dry run: what dispatch would try, without writing a row or sending."""
     for sub, _alert in _pending_pairs(session):
         counts["skipped" if _capped(session, sub.id, now) else "would_send"] += 1
-    counts["would_send"] += len(_retry_rows(session))
+    for _note, sub, _alert, _seen in _retry_rows(session):
+        counts["skipped" if _capped(session, sub.id, now) else "would_send"] += 1
 
 
 def run_alerts(session_factory, run_id: str, now: datetime | None = None) -> dict:

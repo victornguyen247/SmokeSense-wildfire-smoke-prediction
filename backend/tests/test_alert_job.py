@@ -176,6 +176,19 @@ def test_send_failure_keeps_run_successful_and_retries_without_new_row(db, monke
     assert len(memory_backend.outbox) == 1
 
 
+def test_failed_send_is_not_retried_within_the_same_run(db, monkeypatch):
+    subscribe(db)
+    calls = []
+
+    def broken(_message):
+        calls.append(1)
+        raise email.EmailSendError("SMTP delivery failed (OSError)")
+
+    monkeypatch.setattr(email, "send", broken)
+    go(db, cycle(db, 0))
+    assert len(calls) == 1  # the retry waits for the next run
+
+
 def test_gives_up_after_three_failed_attempts(db, monkeypatch):
     subscribe(db)
 
