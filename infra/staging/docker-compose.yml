@@ -50,6 +50,10 @@ services:
     <<: *backend
     restart: unless-stopped
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    volumes:
+      # The API contract and fixtures (MOCK_MODE serves them) live outside the image, whose
+      # build context is backend/. Copied to the box by the deploy workflow; see app/core/config.py.
+      - ./docs/api:/docs/api:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health', timeout=4)"]
       interval: 15s
