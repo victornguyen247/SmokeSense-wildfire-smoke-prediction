@@ -8,7 +8,12 @@ import { API_BASE_URL } from "../constants/env";
 import type { ApiErrorBody, Bbox } from "./models";
 import type { paths } from "./types";
 
-export const apiClient = createClient<paths>({ baseUrl: API_BASE_URL });
+// `fetch` is looked up on each call: openapi-fetch would otherwise keep the one that
+// existed at import, before MSW's test server (src/test/setup.ts) patches it.
+export const apiClient = createClient<paths>({
+  baseUrl: API_BASE_URL,
+  fetch: (request) => globalThis.fetch(request),
+});
 
 /**
  * A failed API call. `code` is the API's stable error code (docs/api.md, "Errors"),
@@ -65,22 +70,4 @@ export async function unwrap<T>(
 /** Format a bbox for the `bbox` query parameter, or omit it to mean all of California. */
 export function bboxParam(bbox?: Bbox): { bbox?: string } {
   return bbox ? { bbox: bbox.join(",") } : {};
-}
-
-/**
- * POST JSON to a path the spec has no `paths` entry for yet (the alert endpoints, until
- * API-05), with the same base URL and error handling as `apiClient`. Prefer apiClient.
- */
-export function postJson<T>(path: `/api/v1/${string}`, body: unknown, signal?: AbortSignal): Promise<T> {
-  return unwrap<T>(
-    fetch(`${API_BASE_URL}${path}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal,
-    }).then(async (response) => {
-      const json: unknown = await response.json().catch(() => undefined);
-      return response.ok ? { data: json as T, response } : { error: json, response };
-    }),
-  );
 }

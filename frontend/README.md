@@ -93,10 +93,10 @@ Colors and labels come from `/meta` `aqi_categories` (`src/utils/aqi.ts`); no th
 
 The UI half of `docs/alerts.md` (section 8):
 
-- **In-app warning** (`AlertWarning`): on the location card while `/forecast/point` `cell.active_alert` is set. The API applies the cut-offs, so the frontend knows no threshold; the color and label come from `/meta`.
+- **In-app warning** (`AlertWarning`): on the location card while `/forecast/point` `cell.active_alert` is set. It states a risk within `horizon_hours`, not a category, so it never contradicts a card that shows Moderate. The API applies the cut-offs, so the frontend knows no threshold; the color and label come from `/meta`.
 - **Sign-up form** (`AlertSignup`): under the location card, for the card's own location. Every accepted request shows the same "Check your email", so the form never reveals who has signed up. The address stays in component state, never in storage or logs.
-- **Token pages** (`AlertTokenPage`): `/alerts/confirm?token=` and `/alerts/unsubscribe?token=`, opened from the emails. They take the token out of the address bar and POST it once.
-- `src/api/alerts.ts` calls the three POST endpoints with the spec's schemas. Their paths join `openapi.yaml` with API-05 (#111); then switch these to `apiClient.POST`.
+- **Token pages** (`AlertTokenPage`): `/alerts/confirm#token=` and `/alerts/unsubscribe#token=`, opened from the emails (`?token=` also works). They take the token out of the address bar and POST it once. nginx serves them with `Referrer-Policy: no-referrer`.
+- `src/api/alerts.ts` calls the three POST endpoints through `apiClient.POST`, typed from `openapi.yaml`.
 
 In mock mode, try the token pages with a 43-character token: one starting with `already` is already confirmed, one starting with `expired` has expired, and anything malformed is an invalid link (`MOCK_ALERT_TOKENS` in `src/mocks/handlers.ts`).
 
