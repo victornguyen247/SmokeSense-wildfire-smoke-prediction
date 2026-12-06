@@ -68,3 +68,33 @@ To go live: register and promote the model, then set
 PIPELINE_FEATURES_STAGE=real
 PIPELINE_PREDICT_STAGE=real
 ```
+
+## Alerts step (OPS-06)
+
+After a run is marked `success`, `pipeline.finish` queues `pipeline.alerts` (`pipeline/alerts.py`). It is
+**not a stage**: it has its own retries (`PIPELINE_STAGE_RETRIES`, backoff `PIPELINE_RETRY_BACKOFF_S`) and never
+changes `pipeline_runs.status`, so an email problem cannot fail a forecast run or break the 24-run streak.
+A failed run never queues it. The in-process CLI (`python -m pipeline`) does not run it.
+
+Order: episode engine (`alert_engine.evaluate`) → email → delete expired `pending` subscriptions.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `ALERTS_ENABLED` | off | `1`/`true` queues the job after each successful run. Off: the pipeline behaves as before. |
+| `ALERTS_DRY_RUN` | off | Evaluates and logs counts only. Nothing is written (no episodes, no notification rows) or sent. |
+
+Mail settings (`EMAIL_*`, `ALERTS_*_BASE_URL`, `ALERTS_TOKEN_SECRET`) are in `docs/alerts.md` §5.
+
+- **Send once.** For every open episode, each `active` subscription without an `alert_notifications` row gets
+  one email. The row is inserted and committed first (`UNIQUE (subscription_id, alert_id)`), then the mail is
+  sent, then the row is marked `sent` or `failed`. This also covers a subscription confirmed during an open episode.
+- **Killed worker.** A row left `failed` with no `error` is "in flight": the mail may or may not have gone out, so it
+  is never retried (a missed email is better than a duplicate).
+- **Retries.** A send that failed with a reason is retried by the next runs, on the same row, while the episode is open,
+  up to 3 attempts. At most one sent alert per subscription per 24 h; a capped send writes nothing.
+- **Counts.** `pipeline_runs.stages.alerts`: `points_evaluated`, `opened`, `resolved`, `sent`, `skipped`, `failed`
+  (and `would_send` in a dry run), plus one INFO line on the `pipeline.alerts` logger. No address, token or body is logged.
+
+**Dry-run it:** set `ALERTS_ENABLED=1 ALERTS_DRY_RUN=1` on the worker, wait for a run (or `pipeline.hourly` with
+`issued_at`), then read `stages.alerts` on that `pipeline_runs` row. To see real mail without delivery, use
+`EMAIL_BACKEND=smtp` with Mailpit and drop `ALERTS_DRY_RUN`.

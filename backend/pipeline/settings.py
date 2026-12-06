@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from ingestion.live.common import env_int
+from ingestion.live.common import env_flag, env_int
 
 BACKEND = Path(__file__).resolve().parents[1]
 
@@ -51,3 +51,13 @@ def max_retries() -> int:
 
 def retry_backoff_seconds() -> int:
     return env_int("PIPELINE_RETRY_BACKOFF_S", 20, minimum=1)
+
+
+def alerts_enabled() -> bool:
+    """Whether finish queues the alert job (ALERTS_ENABLED, default off: the pipeline is unchanged)."""
+    return env_flag("ALERTS_ENABLED")
+
+
+def alerts_dry_run() -> bool:
+    """ALERTS_DRY_RUN: evaluate and log counts only. Nothing is written or sent."""
+    return env_flag("ALERTS_DRY_RUN")
