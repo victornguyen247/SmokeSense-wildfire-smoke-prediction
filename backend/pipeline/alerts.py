@@ -32,7 +32,7 @@ from app.models.predictions import Alert, Forecast, ModelVersion
 from app.models.reference import ForecastPoint
 from app.services import email
 from app.services.alert_engine import SEVERITY, evaluate
-from app.services.alert_service import one_click_unsubscribe_url
+from app.services.alert_service import one_click_unsubscribe_url, unsubscribe_page_url
 from ingestion.live.common import safe_error, utc_now
 from pipeline import runner, settings
 
@@ -88,7 +88,8 @@ def _message(session: Session, sub: AlertSubscription, alert: Alert, issued_at: 
         issued_at=issued_at,
         map_url=_map_url(sub),
         nearest_monitor_dist_km=dist,
-        unsubscribe_url=one_click_unsubscribe_url(unsub),
+        one_click_url=one_click_unsubscribe_url(unsub),
+        unsubscribe_page_url=unsubscribe_page_url(unsub),
     )
 
 

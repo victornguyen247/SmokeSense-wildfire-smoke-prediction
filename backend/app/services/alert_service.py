@@ -81,7 +81,8 @@ def _send_confirmation(repo: AlertRepository, to: str, saved: SavedPending, toke
                 to=to,
                 place=saved.place,
                 confirm_url=f"{settings.alerts_frontend_base_url}/alerts/confirm#token={token}",
-                unsubscribe_url=one_click_unsubscribe_url(unsubscribe),
+                one_click_url=one_click_unsubscribe_url(unsubscribe),
+                unsubscribe_page_url=unsubscribe_page_url(unsubscribe),
                 expires_at=now + CONFIRM_TTL,
             )
         )
@@ -96,6 +97,11 @@ def _send_confirmation(repo: AlertRepository, to: str, saved: SavedPending, toke
 def one_click_unsubscribe_url(token: str) -> str:
     """The RFC 8058 List-Unsubscribe URL: the only link with the token in its query string."""
     return f"{get_settings().alerts_api_base_url}/api/v1/alerts/unsubscribe?token={token}"
+
+
+def unsubscribe_page_url(token: str) -> str:
+    """The body link: a GET-able frontend page; the token sits in the fragment, never sent to a server."""
+    return f"{get_settings().alerts_frontend_base_url}/alerts/unsubscribe#token={token}"
 
 
 def confirm(repo: AlertRepository, token: str) -> Body:
