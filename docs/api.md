@@ -22,6 +22,7 @@ Forecast semantics come from the PM-03 serving contract ([`ml/serving-contract.m
 | `GET /api/v1/forecast/monitors?bbox=` | Model forecasts at AirNow monitors, all horizons | GeoJSON |
 | `GET /api/v1/fires/active?bbox=` | Live VIIRS fire detections (NOAA-20), last 72 h | GeoJSON |
 | `GET /api/v1/observations/pm25/latest?bbox=` | Latest reading per outdoor sensor, at most 2 h old | GeoJSON |
+| `GET /api/v1/observations/wind/latest?bbox=` | Latest surface wind per NWS station, at most 3 h old | GeoJSON |
 | `GET /api/v1/meta` | Active model, latest forecast cycle, per-source freshness, display thresholds, AQI legend | JSON |
 | `GET /health`, `GET /api/v1/health` | Liveness | JSON |
 
@@ -67,7 +68,7 @@ Units are fixed by field name and never sent per value.
 
 ### CORS
 
-The API allows the frontend origins listed in the `CORS_ALLOWED_ORIGINS` env var (comma-separated): local dev (`http://localhost:5173`), staging and production. Only `GET` is allowed, and no credentials. API-05 (#111) adds `POST` with the `Content-Type` header for `/api/v1/alerts/*` (still no credentials). The default is the two local dev origins (`localhost` and `127.0.0.1`); add staging and production in that environment's `.env`.
+The API allows the frontend origins listed in the `CORS_ALLOWED_ORIGINS` env var (comma-separated): local dev (`http://localhost:5173`), staging and production. `GET` and `POST` are allowed, with the `Content-Type` request header and no credentials. Only the `/api/v1/alerts/*` paths accept `POST` (API-05, #111); every other path answers it with 405. The default is the two local dev origins (`localhost` and `127.0.0.1`); add staging and production in that environment's `.env`.
 
 ### Errors
 
@@ -88,7 +89,7 @@ Every error, from every endpoint, has the same body:
 | 404 | `not_found` | Unknown route |
 | 404 | `invalid_token` | Alerts: unknown or malformed confirm/unsubscribe token ([`alerts.md`](alerts.md) §2) |
 | 410 | `token_expired` | Alerts: confirm link older than 48 h |
-| 405 | `not_found` | Method other than GET. There is no `method_not_allowed` code yet; it may be added later (additive) |
+| 405 | `not_found` | Method the path doesn't support (anything but GET, or POST on `/api/v1/alerts/*`). There is no `method_not_allowed` code yet; it may be added later (additive) |
 | 503 | `forecast_unavailable` | No forecast cycle exists yet |
 | 500 | `internal_error` | Unexpected failure. The message never contains a stack trace |
 
@@ -204,6 +205,16 @@ One feature per sensor: its most recent hourly reading, if `valid_at` is **at mo
 
 `station_code` is the AQS code for AirNow and the `sensor_index` for PurpleAir.
 
+### `/observations/wind/latest`
+
+Added (additive, v1) for WEB-03's wind layer. One feature per NWS station in `weather_observations`: its most recent reading, if `valid_at` is **at most 3 h** before `generated_at`.
+
+- 3 h, not 2 h as for PM2.5: stations report once an hour at about :53, and NWS data often arrives late (`/meta` `sources[nws_obs]`).
+- `wind_dir_deg` is the direction the wind blows **from**, clockwise from north, as stored. The map draws the arrow pointing the way the wind blows (`wind_dir_deg + 180`). Null means calm or variable.
+- `wind_speed_ms` is m/s, rounded to 0.1.
+- Measured wind only. NWS forecast wind (`weather_forecasts`) is not served in v1.
+- Per station, the newest reading **with a wind speed** is used, so a reading missing wind falls back to an earlier one in the window. A speed of 0 is calm and has no direction. Only NWS-style station ids (3–5 capitals or digits) are returned.
+
 ### `/meta`
 
 - The active production `model_key`, the newest `issued_at` and how old it is, `grid_key`, the [display thresholds and labels](#display-thresholds-and-labels), the AQI legend, and freshness per live source (`airnow`, `firms`, `nws_obs`). PurpleAir has no live job (decision #41), so it is left out of `sources`, and `/observations` returns only AirNow for now.
@@ -284,4 +295,3 @@ uvicorn app.main:app --reload   # or: docker compose up backend
 | Staging and production origins for `CORS_ALLOWED_ORIGINS` | OPS-03 | Waiting on the staging URL |
 | `docs/api` in the production backend image | OPS-03 | The image is built from `backend/` only; compose mounts `docs/api` for dev |
 | Attribution text | Team | In the frontend, per map layer (`src/constants/sources.ts`), not in this contract; check it against each provider's terms before launch |
-| Alert POST paths in `openapi.yaml`, and non-GET support in `validate.py`, `fixture_manifest.json`, the contract tests and `sync-api.mjs` | API-05 (#111) | Bodies are in the spec (`Alert*`); paths land with the routes. `frontend/scripts/sync-api.mjs` types GET fixtures only, so the POST paths and their types go on top of #103, which rewrites that script |

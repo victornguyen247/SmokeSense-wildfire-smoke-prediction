@@ -109,6 +109,19 @@ MONITOR_VALUES = text(f"""
     ORDER BY fp.id, f.horizon_hours
 """)
 
+# The newest reading with a wind speed per NWS station, at most WIND_MAX_AGE old.
+LATEST_WIND = text(f"""
+    SELECT DISTINCT ON (w.station_id)
+           w.station_id, w.valid_at, w.wind_speed_ms, w.wind_dir_deg,
+           ST_Y(w.geom::geometry) AS lat, ST_X(w.geom::geometry) AS lon
+    FROM weather_observations AS w
+    WHERE w.valid_at >= :since AND w.valid_at <= :now
+      AND w.wind_speed_ms IS NOT NULL
+      AND w.station_id ~ '^[A-Z0-9]{{3,5}}$'
+      AND ST_Intersects(w.geom::geometry, {ENVELOPE})
+    ORDER BY w.station_id, w.valid_at DESC
+""")
+
 CELL_AT_LOCATION = text("SELECT forecast_point_id FROM lookup_grid_forecast_point(:lon, :lat)")
 
 ZIP_LOCATION = text("""
@@ -122,6 +135,16 @@ CELL_CENTROID = text("""
     SELECT ST_Y(geom::geometry) AS lat, ST_X(geom::geometry) AS lon
     FROM forecast_points
     WHERE id = :id
+""")
+
+# The cell's open episode for the in-app warning (docs/alerts.md section 2). The episode
+# engine (API-06) keeps at most one open row per cell and severity and fills the peak.
+OPEN_ALERT = text("""
+    SELECT severity, first_triggered_at, peak_pm25_predicted, peak_target_time, horizon_hours
+    FROM alerts
+    WHERE forecast_point_id = :id AND status = 'open' AND severity = 'unhealthy_sensitive'
+      AND peak_pm25_predicted IS NOT NULL AND peak_target_time IS NOT NULL
+      AND horizon_hours IS NOT NULL
 """)
 
 POINT_VALUES = text(f"""
@@ -204,6 +227,10 @@ class Location(NamedTuple):
     cell_id: str
 
 
+# docs/api.md, "/observations/wind/latest": NWS reports hourly and often arrives late.
+WIND_MAX_AGE = timedelta(hours=3)
+
+
 def iso(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -236,6 +263,18 @@ def forecast_value(row: Any) -> Body:
     }
 
 
+def active_alert(row: Any) -> Body | None:
+    if row is None:
+        return None
+    return {
+        "severity": row.severity,
+        "first_triggered_at": iso(row.first_triggered_at),
+        "peak_pm25_predicted": truncate_pm25(row.peak_pm25_predicted),
+        "peak_target_time": iso(row.peak_target_time),
+        "horizon_hours": row.horizon_hours,
+    }
+
+
 def monitor_feature(rows: Iterable[Any]) -> Body:
     rows = list(rows)
     first = rows[0]
@@ -247,6 +286,22 @@ def monitor_feature(rows: Iterable[Any]) -> Body:
             "aqs_code": first.aqs_code,
             "name": first.name,
             "forecasts": [forecast_value(row) for row in rows],
+        },
+    }
+
+
+def wind_feature(row: Any) -> Body:
+    speed = round(row.wind_speed_ms, 1)
+    # Calm has no direction; NWS sends 0 or null for it.
+    direction = None if speed == 0 or row.wind_dir_deg is None else round(row.wind_dir_deg)
+    return {
+        "type": "Feature",
+        "geometry": {"type": "Point", "coordinates": [round(row.lon, 5), round(row.lat, 5)]},
+        "properties": {
+            "station_id": row.station_id,
+            "valid_at": iso(row.valid_at),
+            "wind_speed_ms": speed,
+            "wind_dir_deg": direction,
         },
     }
 
@@ -283,6 +338,23 @@ def observation_feature(row: Any) -> Body:
             "correction": row.correction,
         },
     }
+
+
+def resolve_location(session: Session, point: PointQuery) -> Location:
+    """A ZIP or lat/lon resolved to its grid cell, as /forecast/point and alert sign-ups do."""
+    if point.zip is not None:
+        row = session.execute(ZIP_LOCATION, {"zip": point.zip}).first()
+        if row is None:
+            raise ApiError(404, "zip_not_found", f"No ZIP code area found for {point.zip}.")
+        return Location(row.lat, row.lon, point.zip, row.area_km2, row.forecast_point_id)
+    cell_id = session.scalar(CELL_AT_LOCATION, {"lat": point.lat, "lon": point.lon})
+    if cell_id is None:
+        raise ApiError(
+            404,
+            "out_of_scope",
+            f"Point ({point.lat}, {point.lon}) is outside California; {OUT_OF_SCOPE}",
+        )
+    return Location(point.lat, point.lon, None, None, cell_id)
 
 
 class DatabaseRepository:
@@ -330,7 +402,7 @@ class DatabaseRepository:
 
     def forecast_point(self, point: PointQuery) -> Body:
         with self.sessions() as session:
-            location = self._resolve(session, point)
+            location = resolve_location(session, point)
             cycle = self._latest_cycle(session)
             return {
                 **envelope(cycle),
@@ -413,6 +485,19 @@ class DatabaseRepository:
         row = session.execute(LATEST_CYCLE).first()
         return None if row is None else Cycle(row.issued_at, row.model_key)
 
+    def latest_wind(self, bbox: Bbox) -> Body:
+        now = utc_now()
+        params = {**bbox._asdict(), "since": now - WIND_MAX_AGE, "now": now}
+        with self.sessions() as session:
+            self._check_bbox(session, bbox)
+            rows = session.execute(LATEST_WIND, params).all()
+        return {
+            "type": "FeatureCollection",
+            "generated_at": iso(now),
+            "max_age_hours": int(WIND_MAX_AGE.total_seconds() // 3600),
+            "features": [wind_feature(row) for row in rows],
+        }
+
     def _latest_cycle(self, session: Session) -> Cycle:
         cycle = self._find_cycle(session)
         if cycle is None:
@@ -461,21 +546,6 @@ class DatabaseRepository:
             ],
         }
 
-    def _resolve(self, session: Session, point: PointQuery) -> Location:
-        if point.zip is not None:
-            row = session.execute(ZIP_LOCATION, {"zip": point.zip}).first()
-            if row is None:
-                raise ApiError(404, "zip_not_found", f"No ZIP code area found for {point.zip}.")
-            return Location(row.lat, row.lon, point.zip, row.area_km2, row.forecast_point_id)
-        cell_id = session.scalar(CELL_AT_LOCATION, {"lat": point.lat, "lon": point.lon})
-        if cell_id is None:
-            raise ApiError(
-                404,
-                "out_of_scope",
-                f"Point ({point.lat}, {point.lon}) is outside California; {OUT_OF_SCOPE}",
-            )
-        return Location(point.lat, point.lon, None, None, cell_id)
-
     def _cell_forecast(self, session: Session, cycle: Cycle, cell_id: str) -> Body:
         centroid = session.execute(CELL_CENTROID, {"id": cell_id}).one()
         rows = session.execute(POINT_VALUES, {"id": cell_id, **cycle._asdict()}).all()
@@ -492,6 +562,7 @@ class DatabaseRepository:
             "no_forecast_reason": None if rows else "no_monitor_within_50km",
             "nearest_monitor_dist_km": None if distance is None else round(distance, 1),
             "forecasts": [forecast_value(row) for row in rows],
+            "active_alert": active_alert(session.execute(OPEN_ALERT, {"id": cell_id}).first()),
         }
 
     def _nearest_monitor(self, session: Session, cycle: Cycle, location: Location) -> Body | None:

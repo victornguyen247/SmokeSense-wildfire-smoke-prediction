@@ -91,3 +91,32 @@ def live_db(live_db_engine):
     with live_db_engine.begin() as c:
         c.execute(text(f"TRUNCATE {', '.join(LIVE_TEST_TABLES)} CASCADE"))
     return sessionmaker(bind=live_db_engine, autoflush=False, autocommit=False)
+
+
+class FakeAlertRepo:
+    """An in-memory AlertRepository that records its calls (API-05 service and route tests)."""
+
+    def __init__(self, saved=None, outcome: str = "confirmed") -> None:
+        self.saved = saved  # the SavedPending that save_pending returns
+        self.outcome = outcome  # what confirm returns
+        self.signups: list = []
+        self.recorded: list[tuple[str, bool, str | None]] = []
+        self.confirmed: list[str] = []
+        self.unsubscribed: list[str] = []
+
+    def save_pending(self, signup):
+        self.signups.append(signup)
+        return self.saved
+
+    def record_confirmation(self, subscription_id, *, sent, error, now):
+        self.recorded.append((subscription_id, sent, error))
+
+    def confirm(self, confirm_hash, now):
+        self.confirmed.append(confirm_hash)
+        return self.outcome
+
+    def unsubscribe(self, unsubscribe_hash):
+        self.unsubscribed.append(unsubscribe_hash)
+
+    def purge_expired_pending(self, now):
+        return 2

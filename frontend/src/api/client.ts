@@ -8,7 +8,12 @@ import { API_BASE_URL } from "../constants/env";
 import type { ApiErrorBody, Bbox } from "./models";
 import type { paths } from "./types";
 
-export const apiClient = createClient<paths>({ baseUrl: API_BASE_URL });
+// `fetch` is looked up on each call: openapi-fetch would otherwise keep the one that
+// existed at import, before MSW's test server (src/test/setup.ts) patches it.
+export const apiClient = createClient<paths>({
+  baseUrl: API_BASE_URL,
+  fetch: (request) => globalThis.fetch(request),
+});
 
 /**
  * A failed API call. `code` is the API's stable error code (docs/api.md, "Errors"),
