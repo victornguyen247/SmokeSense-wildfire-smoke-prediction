@@ -8,6 +8,7 @@ Run everything from `backend/`. Point the DB at local Postgres with `POSTGRES_HO
 | `reproduce_data04.sh` | Reproduces DATA-04 end to end from an already-ingested DB, in five steps: build the dataset, check its sha256 against `data/datasets/smokesense_v1/manifest.json`, train baseline v1, train baseline v2, and compare metrics, `release.json` and thresholds with `data/models/baseline_v{1,2}/` (via `compare_repro.py`). It writes only to `data/repro/<timestamp>/` and exits non-zero on any mismatch. |
 | `compare_repro.py` | The comparison step of `reproduce_data04.sh`: `python scripts/compare_repro.py <repro_dir>`. |
 | `backfill_monitor_aqs_code.py` | After `alembic upgrade head` (migration 0003), fills `monitors.aqs_code` for AirNow monitors ingested before the column existed, from `dataset_build/airnow_sites.csv`. Idempotent. |
+| `teardown_alerts.py` | PM-07 teardown: `python -m scripts.teardown_alerts` prints alert subscriber row counts; `--yes` deletes every `alert_subscriptions` row (notifications cascade). Run on staging before 12/11; see `docs/ops/staging.md`. |
 | `ingest_runner/` | Loads the pilot events into the DB, one `batch_ingest` per event, and runs the ingest QA. See its README. |
 | `pilot_verification/` | The pilot-event verification and selection scripts (PR #26, #32). See its README. |
 
