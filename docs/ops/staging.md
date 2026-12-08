@@ -83,6 +83,22 @@ remove in a later release).
 Email is caught by Mailpit, never sent. Its UI is bound to the box's localhost, not routed through
 Caddy: run `ssh -L 8025:localhost:8025 deploy@<host>` and open http://localhost:8025.
 
+## Teardown of subscriber data (PM-07, #116)
+
+After the recorded alert demo and before Senior Design Day (docs/alerts.md section 7), delete
+every alert subscriber row from Neon, then clear Mailpit:
+
+```bash
+ssh deploy@<host>
+cd /opt/smokesense
+docker compose --env-file .env --env-file image.env exec backend python -m scripts.teardown_alerts        # counts only
+docker compose --env-file .env --env-file image.env exec backend python -m scripts.teardown_alerts --yes  # delete
+```
+
+Deleting `alert_subscriptions` also deletes `alert_notifications` (ON DELETE CASCADE); smoke
+episodes in `alerts` hold no personal data and stay. Paste the printed line (date and row
+counts) into #116. Then open Mailpit (section above) and click **Delete all**.
+
 ## Neon storage
 
 Neon's free tier is about 0.5 GB per project and the worker ingests FIRMS, AirNow and NWS
