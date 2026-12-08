@@ -51,18 +51,19 @@ def _build(
     name: str,
     to: str,
     subject: str,
-    unsubscribe_url: str,
+    one_click_url: str,
+    unsubscribe_page_url: str,
     values: dict[str, str],
     *,
     raw_keys: frozenset[str] = frozenset(),
 ) -> EmailMessage:
-    values = {**values, "experimental_line": EXPERIMENTAL_LINE, "unsubscribe_url": unsubscribe_url}
+    values = {**values, "experimental_line": EXPERIMENTAL_LINE, "unsubscribe_url": unsubscribe_page_url}
     return EmailMessage(
         to=to,
         subject=subject,
         text=_render(name, "txt", values, html=False),
         html=_render(name, "html", values, html=True, raw_keys=raw_keys),
-        unsubscribe_url=unsubscribe_url,
+        unsubscribe_url=one_click_url,  # List-Unsubscribe header only (POST, RFC 8058)
     )
 
 
@@ -106,14 +107,16 @@ def render_confirmation(
     to: str,
     place: str,
     confirm_url: str,
-    unsubscribe_url: str,
+    one_click_url: str,
+    unsubscribe_page_url: str,
     expires_at: datetime,
 ) -> EmailMessage:
     return _build(
         "confirmation",
         to,
         f"Confirm your SmokeSense smoke alerts for {place}",
-        unsubscribe_url,
+        one_click_url,
+        unsubscribe_page_url,
         {
             "place": place,
             "confirm_url": confirm_url,
@@ -130,7 +133,8 @@ def render_alert(
     issued_at: datetime,
     map_url: str,
     nearest_monitor_dist_km: float,
-    unsubscribe_url: str,
+    one_click_url: str,
+    unsubscribe_page_url: str,
     low_confidence_dist_km: float = LOW_CONFIDENCE_DIST_KM,
 ) -> EmailMessage:
     if not horizons:
@@ -168,7 +172,8 @@ def render_alert(
         "alert",
         to,
         f"Smoke alert for {place}: unhealthy for sensitive groups expected",
-        unsubscribe_url,
+        one_click_url,
+        unsubscribe_page_url,
         {
             "place": place,
             "issued_local": format_local(issued_at),

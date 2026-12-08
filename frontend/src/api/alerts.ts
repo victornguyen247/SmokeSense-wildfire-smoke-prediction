@@ -1,10 +1,7 @@
-// The email alert endpoints (docs/alerts.md, section 2).
-//
-// Their POST paths join docs/api/openapi.yaml with API-05 (#111). Until then these use
-// `postJson` with the spec's request and response schemas, so errors are the usual
-// ApiError. Switch to apiClient.POST once the paths are in the spec.
+// The email alert endpoints (docs/alerts.md, section 2), through the typed client like
+// every other endpoint, so errors are the usual ApiError.
 
-import { postJson } from "./client";
+import { apiClient, unwrap } from "./client";
 import type {
   AlertConfirmResult,
   AlertSubscribeAccepted,
@@ -17,15 +14,15 @@ export function subscribeToAlerts(
   request: AlertSubscribeRequest,
   signal?: AbortSignal,
 ): Promise<AlertSubscribeAccepted> {
-  return postJson("/api/v1/alerts/subscriptions", request, signal);
+  return unwrap(apiClient.POST("/api/v1/alerts/subscriptions", { body: request, signal }));
 }
 
 /** Confirm a sign-up with the token from the confirmation email. */
 export function confirmAlerts(token: string, signal?: AbortSignal): Promise<AlertConfirmResult> {
-  return postJson("/api/v1/alerts/confirm", { token }, signal);
+  return unwrap(apiClient.POST("/api/v1/alerts/confirm", { body: { token }, signal }));
 }
 
 /** Unsubscribe (and delete the subscription) with the token from an alert email. */
 export function unsubscribeFromAlerts(token: string, signal?: AbortSignal): Promise<AlertUnsubscribeResult> {
-  return postJson("/api/v1/alerts/unsubscribe", { token }, signal);
+  return unwrap(apiClient.POST("/api/v1/alerts/unsubscribe", { body: { token }, signal }));
 }

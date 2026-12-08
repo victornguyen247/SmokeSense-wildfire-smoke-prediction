@@ -19,6 +19,7 @@ from app.services.email import (
 )
 
 UNSUB = "https://example.test/unsubscribe?token=abc"
+PAGE = "https://map.example/alerts/unsubscribe#token=abc"
 MAP = "https://example.test/?zip=96001"
 ISSUED = datetime(2024, 7, 27, 17, 0, tzinfo=timezone.utc)  # Sat, Jul 27, 10 AM PDT
 TARGET_6H = datetime(2024, 7, 27, 23, 0, tzinfo=timezone.utc)  # Sat, Jul 27, 4 PM PDT
@@ -31,13 +32,13 @@ def _messages():
         render_confirmation(
             to="a@example.test", place="ZIP 96001",
             confirm_url="https://example.test/confirm?token=xyz",
-            unsubscribe_url=UNSUB, expires_at=EXPIRES,
+            one_click_url=UNSUB, unsubscribe_page_url=PAGE, expires_at=EXPIRES,
         ),
         render_alert(
             to="a@example.test", place="ZIP 96001",
             horizons=[(6, TARGET_6H, 41.234)],
             issued_at=ISSUED, map_url=MAP,
-            nearest_monitor_dist_km=5.0, unsubscribe_url=UNSUB,
+            nearest_monitor_dist_km=5.0, one_click_url=UNSUB, unsubscribe_page_url=PAGE,
         ),
     ]
 
@@ -71,7 +72,9 @@ def test_alert_has_unsubscribe_and_section6_copy():
     assert "What you can do" in alert.text
     assert f"See the forecast on the map: {MAP}" in alert.text
     assert "You get at most one SmokeSense alert a day." in alert.text
-    assert UNSUB in alert.text and UNSUB in alert.html
+    assert PAGE in alert.text and PAGE in alert.html
+    assert "?token=" not in alert.text and "?token=" not in alert.html  # the one-click URL is POST-only
+    assert alert.unsubscribe_url == UNSUB  # header keeps the one-click URL
     assert "lower confidence" not in alert.text
 
 
@@ -81,7 +84,7 @@ def test_alert_24h_only_subject_is_not_moderate():
         to="a@example.test", place="ZIP 96001",
         horizons=[(24, TARGET_24H, 20.0)],
         issued_at=ISSUED, map_url=MAP,
-        nearest_monitor_dist_km=5.0, unsubscribe_url=UNSUB,
+        nearest_monitor_dist_km=5.0, one_click_url=UNSUB, unsubscribe_page_url=PAGE,
     )
     assert "Moderate" not in alert.subject
     assert "unhealthy for sensitive groups expected" in alert.subject
@@ -93,7 +96,7 @@ def test_alert_horizons_earliest_first_and_low_confidence():
         to="a@example.test", place="ZIP 96001",
         horizons=[(24, TARGET_24H, 22.0), (6, TARGET_6H, 40.0)],
         issued_at=ISSUED, map_url=MAP,
-        nearest_monitor_dist_km=30.0, unsubscribe_url=UNSUB,
+        nearest_monitor_dist_km=30.0, one_click_url=UNSUB, unsubscribe_page_url=PAGE,
     )
     six = alert.text.index("In 6 h")
     twenty_four = alert.text.index("In 24 h")
@@ -113,7 +116,7 @@ def test_html_escapes_values():
         to="a@example.test", place="<script>x</script>",
         horizons=[(1, TARGET_6H, 1.0)],
         issued_at=ISSUED, map_url=MAP,
-        nearest_monitor_dist_km=1.0, unsubscribe_url=UNSUB,
+        nearest_monitor_dist_km=1.0, one_click_url=UNSUB, unsubscribe_page_url=PAGE,
     )
     assert "<script>" not in m.html
     assert "<script>" in m.text  # plain text is not escaped

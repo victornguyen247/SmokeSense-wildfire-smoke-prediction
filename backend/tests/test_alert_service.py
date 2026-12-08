@@ -68,7 +68,7 @@ def test_subscribe_sends_one_confirmation_with_fragment_and_one_click_links():
     assert message.unsubscribe_url == (
         f"https://api.example/api/v1/alerts/unsubscribe?token={unsubscribe_token(SECRET, 'sub-1')}"
     )
-    assert "?token=" not in message.text
+    assert "?token=" not in message.text and "?token=" not in message.html
     assert repo.recorded == [("sub-1", True, None)]
 
 
