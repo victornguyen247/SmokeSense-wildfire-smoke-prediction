@@ -1,6 +1,6 @@
 # ML-06: HRRR-Smoke benchmark (PE-004)
 
-**Status:** Five-horizon, four-issue-times-per-day retrospective benchmark completed; source-data integrity checks and final Git review pending.
+**Status:** Five-horizon, four-issue-times-per-day retrospective benchmark completed. Analysis only: no serving code or models are changed.
 
 ## Objective
 
@@ -22,6 +22,8 @@ Compare SmokeSense baseline_v2 out-of-fold (OOF) PM2.5 predictions, persistence,
 
 Each row compares the three models using the **same matched target observations** within that horizon. The number of rows varies slightly across horizons.
 
+**Exceedance metrics in this table use a fixed 35.5 µg/m³ alarm cut-off for every model.** In service, baseline_v2 alarms at per-horizon cut-offs from `data/models/baseline_v2/release.json` (1/3/6/12/24 h: 35.5/29.5/25.5/21.5/20.0 µg/m³), which raises its recall; see [error-analysis.md](error-analysis.md) for the served-cut-off comparison across all 20 events. MAE and RMSE do not depend on the cut-off.
+
 | Horizon | N | Observed ≥35.5 | Model | MAE ↓ | RMSE ↓ | Precision ↑ | Recall ↑ | F1 ↑ |
 |---:|---:|---:|---|---:|---:|---:|---:|---:|
 | 1h | 1,027 | 23 | SmokeSense v2 | 3.902 | 15.343 | 0.714 | 0.435 | 0.541 |
@@ -42,7 +44,7 @@ Each row compares the three models using the **same matched target observations*
 
 ## Interpretation
 
-SmokeSense v2 has the lowest MAE at all five horizons in this PE-004 sampling design. It also has the lowest RMSE at 6, 12 and 24 hours, but persistence has lower RMSE at 1 and 3 hours. Concentration-error performance does **not** imply strong elevated-PM2.5 detection: SmokeSense v2 recall drops from 10/23 (43.5%) at 1 hour to 1/23 (4.3%) at 12 and 24 hours. Persistence has higher recall than SmokeSense at each of 1, 3, 6, 12 and 24 hours in these samples. With just 21–23 positive observations per horizon, rare-event metrics are sensitive to small count changes.
+SmokeSense v2 has the lowest MAE at all five horizons in this PE-004 sampling design. It also has the lowest RMSE at 6, 12 and 24 hours, but persistence has lower RMSE at 1 and 3 hours. Concentration-error performance does **not** imply strong elevated-PM2.5 detection: at the fixed 35.5 cut-off, SmokeSense v2 recall drops from 10/23 (43.5%) at 1 hour to 1/23 (4.3%) at 12 and 24 hours. Persistence has higher recall than SmokeSense at each of 1, 3, 6, 12 and 24 hours in these samples. With just 21–23 positive observations per horizon, rare-event metrics are sensitive to small count changes.
 
 ## Scientific and methodological limitations
 
@@ -58,7 +60,6 @@ SmokeSense v2 has the lowest MAE at all five horizons in this PE-004 sampling de
 From the repository's `backend` directory, using the existing virtual environment:
 
 ```cmd
-python -m scripts.run_ml06_pilot
 python -m scripts.run_ml06_benchmark --start 2024-07-24 --end 2024-10-24 --horizon 1
 python -m scripts.run_ml06_benchmark --start 2024-07-24 --end 2024-10-24 --horizon 3
 python -m scripts.run_ml06_benchmark --start 2024-07-24 --end 2024-10-24 --horizon 6
@@ -70,7 +71,7 @@ python -m pytest tests/test_ml06_benchmark_outputs.py
 
 All commands above run from `backend`. The test uses existing five-horizon matched and metric CSV files.
 
-- Existing extraction: `backend/scripts/run_ml06_benchmark.py` (no changes required).
+- Extraction: `backend/scripts/run_ml06_benchmark.py`.
 - Output CSVs: `backend/data/release/ml06_analysis/metrics_PE-004_h{1,3,6,12,24}_2024-07-24_2024-10-24.csv` and corresponding `matched_*.csv` files.
 - New report script: `backend/scripts/run_ml06_report.py`.
 - Generated summary: `backend/data/release/ml06_analysis/figures/ml06_hrrr_benchmark_summary.csv`.
@@ -85,7 +86,3 @@ The report script recomputes all metrics from the matched CSV, checks unique for
 - University of Utah, Accessing and Reading Zarr (forecast files F01–F48): https://mesowest.utah.edu/html/hrrr/zarr_documentation/html/zarr_HowToDownload.html
 - University of Utah HRRR archive (typical ~3h availability): https://mesowest.utah.edu/html/hrrr/
 - NOAA/NWS Service Change Notice for smoke units: https://preview.weather.gov/media/notification/pdf2/scn21-86rap_and_hrr_smoke_units_change_aab.pdf
-
-## Before merging
-
-Review `git status --short`, `git diff --stat`, and `git diff --check`; confirm no changes to SmokeSense baseline models, input Parquet files, or other ML tasks. Inspect `git status` before deciding whether CSV results or generated figures are appropriate to commit under team policy. No PR has been opened by this report.
