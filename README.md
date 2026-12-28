@@ -4,6 +4,10 @@ An AI-powered system that combines real-time wildfire, weather, and air-quality 
 
 A secondary **City Air Quality History** view reuses the same historical data to show a city's multi-year PM2.5 trend, seasonal smoke pattern, and unhealthy-air days per year.
 
+[![SmokeSense live on staging: California smoke forecast map and ZIP lookup](docs/evidence/staging/demo.gif)](docs/evidence/staging/README.md)
+
+SmokeSense ran live on AWS with hourly forecasts. See the **[staging evidence](docs/evidence/staging/README.md)** for screenshots, a video, API responses and deploy history.
+
 ## Documentation
 
 Start here, then read the doc for the area you're working in:
