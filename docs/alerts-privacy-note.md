@@ -4,7 +4,7 @@ Status: **draft for team review**. For the final report and the poster. Source o
 
 ## In one paragraph (poster)
 
-SmokeSense can email you when our model expects smoke at your location to reach levels that are unhealthy for sensitive groups. To do that we store your email address and the 12.5 km grid square you chose, nothing else about you. You confirm by email first, every alert has a one-click unsubscribe link that deletes your data at once, and we delete everything after the project ends, by December 11, 2026. We never share it. Our forecasts are experimental model estimates, not official warnings.
+SmokeSense can email you when our model expects smoke at your location to reach levels that are unhealthy for sensitive groups. To do that we store your email address and the location you chose: the 12.5 km grid square, plus your ZIP or a point rounded to about 1 km. Nothing else about you. You confirm by email first, every alert has a one-click unsubscribe link that deletes your data at once, and we delete everything after the project ends, by December 11, 2026. We never share it. Our forecasts are experimental model estimates, not official warnings.
 
 ## What we store
 
