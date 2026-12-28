@@ -1,0 +1,126 @@
+{
+    "issued_at": "2026-12-28T04:00:00Z",
+    "model_key": "baseline/v2",
+    "aqi_table_version": "epa-2024",
+    "query": {
+        "lat": 36.73281,
+        "lon": -119.78383,
+        "zip": "93721",
+        "zip_area_km2": 5.285946332123447
+    },
+    "cell": {
+        "forecast_point_id": "grid-ca-epsg3310-12500m-tiger2025-r-000012-c+000001-p00",
+        "centroid": {
+            "lat": 36.723,
+            "lon": -119.78979
+        },
+        "has_forecast": true,
+        "no_forecast_reason": null,
+        "nearest_monitor_dist_km": 1.7,
+        "forecasts": [
+            {
+                "horizon_hours": 1,
+                "target_time": "2026-12-28T05:00:00Z",
+                "pm25": 14.8,
+                "aqi_category": "moderate",
+                "method": "interpolated",
+                "source": "idw",
+                "nearest_monitor_dist_km": 1.7
+            },
+            {
+                "horizon_hours": 3,
+                "target_time": "2026-12-28T07:00:00Z",
+                "pm25": 11.4,
+                "aqi_category": "moderate",
+                "method": "interpolated",
+                "source": "idw",
+                "nearest_monitor_dist_km": 1.7
+            },
+            {
+                "horizon_hours": 6,
+                "target_time": "2026-12-28T10:00:00Z",
+                "pm25": 9.8,
+                "aqi_category": "moderate",
+                "method": "interpolated",
+                "source": "idw",
+                "nearest_monitor_dist_km": 1.7
+            },
+            {
+                "horizon_hours": 12,
+                "target_time": "2026-12-28T16:00:00Z",
+                "pm25": 9.1,
+                "aqi_category": "moderate",
+                "method": "interpolated",
+                "source": "idw",
+                "nearest_monitor_dist_km": 1.7
+            },
+            {
+                "horizon_hours": 24,
+                "target_time": "2026-12-29T04:00:00Z",
+                "pm25": 13.1,
+                "aqi_category": "moderate",
+                "method": "interpolated",
+                "source": "idw",
+                "nearest_monitor_dist_km": 1.7
+            }
+        ],
+        "active_alert": null
+    },
+    "nearest_monitor": {
+        "forecast_point_id": "01a24235-7262-7fc0-be7b-f47463c3a059",
+        "aqs_code": "060192016",
+        "name": "Fresno-Foundry Park",
+        "location": {
+            "lat": 36.71088,
+            "lon": -119.77743
+        },
+        "distance_km": 2.5,
+        "forecasts": [
+            {
+                "horizon_hours": 1,
+                "target_time": "2026-12-28T05:00:00Z",
+                "pm25": 14.0,
+                "aqi_category": "moderate",
+                "method": "model",
+                "source": "persistence",
+                "nearest_monitor_dist_km": 0.0
+            },
+            {
+                "horizon_hours": 3,
+                "target_time": "2026-12-28T07:00:00Z",
+                "pm25": 11.0,
+                "aqi_category": "moderate",
+                "method": "model",
+                "source": "v2",
+                "nearest_monitor_dist_km": 0.0
+            },
+            {
+                "horizon_hours": 6,
+                "target_time": "2026-12-28T10:00:00Z",
+                "pm25": 9.5,
+                "aqi_category": "moderate",
+                "method": "model",
+                "source": "v2",
+                "nearest_monitor_dist_km": 0.0
+            },
+            {
+                "horizon_hours": 12,
+                "target_time": "2026-12-28T16:00:00Z",
+                "pm25": 9.0,
+                "aqi_category": "good",
+                "method": "model",
+                "source": "v2",
+                "nearest_monitor_dist_km": 0.0
+            },
+            {
+                "horizon_hours": 24,
+                "target_time": "2026-12-29T04:00:00Z",
+                "pm25": 12.4,
+                "aqi_category": "moderate",
+                "method": "model",
+                "source": "v2",
+                "nearest_monitor_dist_km": 0.0
+            }
+        ]
+    }
+}
